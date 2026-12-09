@@ -10,7 +10,13 @@ Due to a poor ROI on time invested, starting from v0.3 SGAC is shared as a binar
 
 ## Usage
 
-The command is:
+Show the release version and available Go build and Git metadata:
+
+```sh
+./sgac version
+```
+
+To convert logs:
 
 ```sh
 ./sgac convert --input <input> --output <output> [--type audit|access] [options]
@@ -32,6 +38,7 @@ Input may be a local file or `-` for stdin. JSONL may be written to a local file
 ```
 
 `--format jsonl` is the default. Each parsed audit event is written as one JSON object per line.
+`--log-format` is the StorageGRID log format (default: StorageGRID version 12).
 
 ### Single Parquet file
 
@@ -97,7 +104,32 @@ SGAC writes plain Parquet files only. It does not select or manage a lakehouse t
 
 ## S3 output
 
-SGAC writes JSONL or Parquet and can upload Parquet output to S3-compatible storage such as StorageGRID or the [Versity S3 Gateway (VGW)](https://github.com/versity/versitygw) for that because since saving audit logs from a system that needs to be audited to the same system might not be a great idea.
+Before uploading, configure credentials for the S3 account that can write to the destination bucket. For example, using an AWS CLI named profile:
+
+```sh
+aws configure --profile storagegrid
+```
+
+Enter the StorageGRID access key ID, secret access key, and region when prompted. Then select the profile and endpoint in the same shell that runs SGAC:
+
+```sh
+unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+export AWS_PROFILE=storagegrid
+export AWS_REGION=us-east-1
+export S3_ENDPOINT=https://storagegrid.example.com:10443
+
+aws configure list --profile "$AWS_PROFILE"
+```
+
+`aws configure list` shows the credential source and a masked access key, not the secret. The AWS CLI is only needed to configure or inspect the profile; SGAC uses the AWS SDK credential chain, which may differ for more complex credential providers. Check that the displayed access key belongs to the intended StorageGRID tenant and has permission to write to the destination bucket. SGAC does not automatically load a `.env` file.
+
+SGAC's `--access-key-id` and `--secret-access-key` flags, or their `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` environment defaults, select static credentials **before** the profile. Both values must be present; flags override their corresponding environment variables and can therefore be mixed with them. Unset both variables when using a profile, and avoid putting secrets in command arguments or shell history. SGAC's static credential path does not pass a session token; use the SDK credential chain, such as a configured profile, for temporary credentials.
+
+`--endpoint` overrides `S3_ENDPOINT`; otherwise the SDK resolves the endpoint. The `s3://` output specifies the bucket and object key, not the server. `--region` overrides `AWS_REGION` (default `us-east-1`); the profile's region does not override this SGAC default. Path-style addressing is enabled by default.
+
+For `InvalidAccessKeyId`, check the selected profile and unset stale credential variables as above. The example 403 upload error includes the `s3://` destination but not the actual request URL or access key, so that message alone does not confirm the endpoint or key used. Check the `--endpoint`/`S3_ENDPOINT` settings and, if necessary, the S3 endpoint's access logs; a proxy or DNS configuration can also affect where the request goes. Do not share secret keys or session tokens when troubleshooting.
+
+SGAC writes JSONL or Parquet and can upload Parquet output to S3-compatible storage such as StorageGRID or the [Versity S3 Gateway (VGW)](https://github.com/versity/versitygw) for that. (Why VGW? because since saving audit logs from a system that needs to be audited to the same system might not be a great idea.)
 
 S3 output is currently Parquet-only.
 
@@ -186,7 +218,7 @@ It:
 - finds and parses `[AUDT:...]` messages
 - removes StorageGRID field type suffixes such as `(CSTR)`, `(UI64)`, and `(FC32)`
 - converts ordinary numeric values to integers where possible
-- preserves `ATID`, `S3AI`, `SBAI`, `VSID`, `DMRK`, and `SUSR` as strings
+- preserves `ATID`, `S3AI`, `SBAI`, `VSID`, `DMRK`, `SUSR`, `STSN`, and `S3AK` as strings
 - removes `CBID` from format 12 output
 - normalizes escaped `SRCF`, `MRBD`, and `MRSP` values to match the existing SGAC behavior
 
@@ -248,7 +280,7 @@ Parquet contains a typed analytical projection plus the complete parsed event in
 | `locations` | nullable string | `LOCS` |
 | `raw_json` | string | Complete parsed audit record |
 
-`S3AI`/`SACC` describe the request sender. `SBAI`/`SBAC` describe the target bucket owner and can differ for cross-account access. `SAIP` and `MSIP` belong to different event families and are not merged. `UUID` is a StorageGRID object identifier, not an S3 version ID. `S3AK` in `raw_json` is a hashed access-key ID. Other source fields remain available in `raw_json`; the typed columns are a convenience projection, not a field whitelist. See [SCHEMA.md](SCHEMA.md) for historical schemas, migration, and ILM deletion interpretation.
+`S3AI`/`SACC` describe the request sender. `SBAI`/`SBAC` describe the target bucket owner and can differ for cross-account access. `SAIP` and `MSIP` belong to different event families and are not merged. `UUID` is a StorageGRID object identifier, not an S3 version ID. `S3AK` in `raw_json` is the access-key ID as logged by StorageGRID. Other source fields remain available in `raw_json`; the typed columns are a convenience projection, not a field whitelist. See [SCHEMA.md](SCHEMA.md) for historical schemas, migration, and ILM deletion interpretation.
 
 ### Endpoint access schema (`--type access`)
 
@@ -291,13 +323,16 @@ The examples below use DuckDB and an S3-backed Parquet dataset. Configure the S3
 INSTALL httpfs;
 LOAD httpfs;
 
-CREATE SECRET sgac_s3 (
-  TYPE S3,
-  PROVIDER CREDENTIAL_CHAIN,
-  ENDPOINT 'storagegrid.example.com:10443',
-  REGION 'us-east-1',
-  URL_STYLE 'path',
-  USE_SSL true
+CREATE OR REPLACE SECRET sgac_s3 (
+    TYPE s3,
+    PROVIDER config,
+    KEY_ID '...',
+    SECRET '.......',
+    ENDPOINT 'storagegrid.example.com:10443',
+    URL_STYLE 'path',
+    USE_SSL 'true',
+    VERIFY_SSL 'true',
+    REGION 'us-east-1'
 );
 ```
 

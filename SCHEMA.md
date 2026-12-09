@@ -103,7 +103,7 @@ TO '/data/sgac-current-schema.parquet'
 
 Check `atim` and `atyp` for missing or invalid values before using migrated data: older files may not meet the current required-field rules. The query creates a flat file, not the original partitions or necessarily the exact Parquet required/optional annotations of SGAC output.
 
-`raw_json` is the parsed event, not the original source line. Format 12 omits `CBID`, and selected escaped fields are normalized. Earlier parsers also converted numeric-looking `VSID`, `DMRK`, or `SUSR` values to integers, potentially losing leading zeroes; those cannot be recovered from `raw_json`. Reprocess the original logs when exact recovery is required.
+`raw_json` is the parsed event, not the original source line. Format 12 omits `CBID`, and selected escaped fields are normalized. Earlier parsers also converted numeric-looking `VSID`, `DMRK`, `SUSR`, `STSN`, or `S3AK` values to integers, potentially losing leading zeroes; those cannot be recovered from `raw_json`. Reprocess the original logs when exact recovery is required.
 
 ## Interpreting ILM deletes
 
